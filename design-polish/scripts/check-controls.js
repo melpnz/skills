@@ -121,11 +121,37 @@
       selector: sel(el), text: (el.innerText || el.value || '').trim().slice(0, 40), ...box(el),
       color: cs.color, background: bg.color, backgroundImage: bg.image, contrast: r, large,
     };
+    // текст кнопки не должен переноситься: несколько кнопок в ряд, не помещаются — ставить друг под другом
+    const lh = parseFloat(cs.lineHeight) || size * 1.2;
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const lines = new Set([...range.getClientRects()].filter((q) => q.width > 0).map((q) => Math.round(q.top))).size;
+    item.lines = lines;
+    if (lines > 1 || el.scrollWidth > el.clientWidth + 1) {
+      out.problems.push(item.selector + ' «' + item.text + '»: текст кнопки в ' + lines + ' строки или обрезан — кнопки, не помещающиеся в ряд, ставить друг под другом');
+    }
     if (r !== null && r < (large ? 3 : 4.5)) {
       out.problems.push(item.selector + ' «' + item.text + '»: контраст ' + r + ' (' + cs.color + ' на ' + bg.color + ') — в «Требует решения», цвет текста кнопки самостоятельно не менять');
     }
     out.buttons.push(item);
   });
 
+  // иконки и маркеры со смыслом (галочки списков, иконки статусов): контраст ≥ 3:1 к фону
+  root.querySelectorAll('svg').forEach((svg) => {
+    if (!shown(svg)) return;
+    const b = box(svg);
+    if (b.w > 48 || b.h > 48 || svg.closest('button, a')) return;
+    const shape = svg.querySelector('path, circle, rect, polyline, line, polygon') || svg;
+    const cs = getComputedStyle(shape);
+    const paint = cs.stroke && cs.stroke !== 'none' && !cs.stroke.startsWith('url') ? cs.stroke : cs.fill;
+    if (!paint || paint === 'none' || paint.startsWith('url')) return;
+    const bg = bgOf(svg);
+    if (bg.image) return;
+    const r = ratio(paint, bg.color);
+    const opacity = parseFloat(getComputedStyle(svg).opacity) * parseFloat(cs.opacity);
+    if (r !== null && (r < 3 || opacity < 0.6)) {
+      out.problems.push(sel(svg) + ': иконка ' + b.w + 'x' + b.h + ' контраст ' + r + (opacity < 1 ? ', opacity ' + opacity : '') + ' (' + paint + ' на ' + bg.color + ') — иконкам и маркерам со смыслом нужно ≥ 3:1; затемнять в пределах оттенка, через план');
+    }
+  });
   return out;
 })
