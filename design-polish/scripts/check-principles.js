@@ -7,7 +7,13 @@
 //  6. русская типографика: висячие предлоги и союзы, прямые кавычки, дефис вместо тире,
 //     обычный пробел между числом и единицей, висячее слово в заголовке;
 //  7. цифры в таблицах без tabular-nums;
-//  8. несколько основных (залитых акцентом) кнопок в одной группе.
+//  8. несколько основных (залитых акцентом) кнопок в одной группе;
+//  9. тени: один источник света, число уровней, цветные ореолы, жёсткие тени;
+// 10. анимации: длительности и кривые с отскоком;
+// 11. текст, вылезающий из своего блока;
+// 12. поля ввода на мобильном со шрифтом меньше 16px (iOS Safari увеличивает страницу);
+// 13. только замечания: карточка в карточке, полоска сбоку, градиентный текст, эмодзи вместо иконок;
+// 14. только замечания по текстам: «ОК», «Здесь», много одинаковых «Подробнее».
 // Каждая находка — кандидат в аудит, а не приказ к правке: решать по SKILL.md и principles.md.
 //
 // Использование (Playwright):
@@ -46,6 +52,7 @@
     return { r, g, b, a };
   };
   const all = [...root.querySelectorAll('*')].filter(shown);
+  const ownTextNode = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
 
   // поверхность: свой фон, рамка или тень
   const isSurface = (el, cs) => {
@@ -208,6 +215,98 @@
   for (const [parent, list] of groups) {
     if (list.length >= 2) add('главный-акцент', sel(parent) + ': ' + list.length + ' залитые акцентом кнопки рядом («' + list.map(short).join('», «') + '») — обычно основная одна; только в «Требует решения»');
   }
+
+  // 9. тени: направление света и число уровней
+  const shadowSet = new Map();
+  let up = 0, down = 0;
+  for (const el of all) {
+    const v = getComputedStyle(el).boxShadow;
+    if (!v || v === 'none') continue;
+    const parts = v.split(/,(?![^(]*\))/).map((p) => p.trim()).filter((p) => !/inset/.test(p));
+    for (const p of parts) {
+      const color = (p.match(/rgba?\([^)]+\)/) || [''])[0];
+      const nums = p.replace(color, '').trim().split(/\s+/).map(parseFloat);
+      const [x = 0, y = 0, blur = 0, spread = 0] = nums;
+      if (y > 0) down++; else if (y < 0) up++;
+      const c = parse(color);
+      const tinted = c && (Math.max(c.r, c.g, c.b) - Math.min(c.r, c.g, c.b)) > 40;
+      if (x === 0 && y === 0 && blur > 0 && tinted) add('тени', sel(el) + ': цветной ореол без смещения (' + p + ') — это декор, а не глубина; отметить, стиль не убирать');
+      if (blur === 0 && (x !== 0 || y !== 0) && spread === 0) add('тени', sel(el) + ': жёсткая тень без размытия (' + p + ') — уместна, только если это осознанный стиль проекта');
+    }
+    shadowSet.set(v, (shadowSet.get(v) || 0) + 1);
+  }
+  if (up && down) add('тени', 'тени падают в разные стороны: ' + down + ' вниз, ' + up + ' вверх — у системы теней должен быть один источник света');
+  if (shadowSet.size > 5) add('тени', shadowSet.size + ' разных теней — обычно хватает 2–4 уровней (карточка, выпадающее, модальное); свести по ролям');
+
+  // 10. анимации: длительности и «пружинки»
+  const durs = new Map();
+  for (const el of all) {
+    const cs = getComputedStyle(el);
+    const list = (cs.transitionDuration + ',' + cs.animationDuration).split(',').map((d) => d.trim()).filter((d) => d && d !== '0s');
+    for (const d of list) {
+      const ms = d.endsWith('ms') ? parseFloat(d) : parseFloat(d) * 1000;
+      if (ms > 0) durs.set(ms, (durs.get(ms) || 0) + 1);
+    }
+    const tf = cs.transitionTimingFunction + ',' + cs.animationTimingFunction;
+    const bez = [...tf.matchAll(/cubic-bezier\(([^)]+)\)/g)].map((m) => m[1].split(',').map(parseFloat));
+    if (bez.some((b) => b[1] > 1.05 || b[3] > 1.05 || b[1] < -0.05 || b[3] < -0.05)) add('анимация', sel(el) + ': кривая с отскоком — «пружинки» только если это осознанный стиль');
+  }
+  const longOnes = [...durs.keys()].filter((ms) => ms > 600 && ms < 5000);
+  if (longOnes.length) add('анимация', 'длительности переходов ' + longOnes.map((m) => m + 'мс').join(', ') + ' — для смены состояния обычно 150–300мс, для оверлеев 300–500мс; долгий отклик ощущается как торможение');
+  if (durs.size > 5) add('анимация', durs.size + ' разных длительностей (' + [...durs.keys()].sort((a, b) => a - b).join(', ') + ' мс) — свести к 2–4 по ролям');
+
+  // 11. устойчивость к контенту: текст вылезает из своего блока
+  for (const el of all) {
+    if (!ownTextNode(el)) continue;
+    const cs = getComputedStyle(el);
+    if (cs.textOverflow === 'ellipsis' || cs.display === 'inline' || el.clientWidth === 0) continue;
+    if (el.scrollWidth > el.clientWidth + 2) {
+      add('переполнение', sel(el) + ' «' + short(el) + '»: текст шире блока (' + el.scrollWidth + ' > ' + el.clientWidth + 'px) — overflow-wrap: anywhere, min-width: 0 у flex-ребёнка или обрезка с многоточием');
+    }
+  }
+
+  // 12. поля ввода на мобильном: шрифт меньше 16px — iOS Safari увеличивает страницу при фокусе
+  if (window.innerWidth <= 768) {
+    for (const f of root.querySelectorAll('input:not([type=checkbox]):not([type=radio]):not([type=hidden]):not([type=range]), select, textarea')) {
+      if (!shown(f)) continue;
+      const size = px(getComputedStyle(f).fontSize);
+      if (size < 16) add('поля-ios', sel(f) + ': шрифт поля ' + size + 'px на ширине ' + window.innerWidth + ' — iOS Safari увеличит страницу при нажатии; на мобильном нужно ≥ 16px');
+    }
+  }
+
+  // 13. типичные ошибки оформления — только замечания
+  for (const el of all) {
+    const cs = getComputedStyle(el);
+    if (/text/.test(cs.backgroundClip || cs.webkitBackgroundClip || '') && cs.backgroundImage !== 'none') add('оформление', sel(el) + ' «' + short(el) + '»: градиентный текст — только замечание');
+    const bl = px(cs.borderLeftWidth), others = px(cs.borderTopWidth) + px(cs.borderRightWidth) + px(cs.borderBottomWidth);
+    if (bl >= 2 && others === 0 && px(cs.borderTopLeftRadius) >= 4) add('оформление', sel(el) + ': цветная полоска сбоку у скруглённого блока — только замечание');
+    if (px(cs.borderTopLeftRadius) >= 8 && isSurface(el, cs) && px(cs.paddingTop) >= 12) {
+      for (let p = el.parentElement; p && p !== root.parentElement; p = p.parentElement) {
+        const pcs = getComputedStyle(p);
+        if (px(pcs.borderTopLeftRadius) >= 8 && isSurface(p, pcs) && px(pcs.paddingTop) >= 12) {
+          add('оформление', sel(el) + ': карточка внутри карточки ' + sel(p) + ' — только замечание');
+          break;
+        }
+      }
+    }
+  }
+  const EMOJI = /\p{Extended_Pictographic}/u;
+  for (const el of root.querySelectorAll('button, a, h1, h2, h3, h4, li, [role="button"]')) {
+    if (!shown(el)) continue;
+    const t = (el.textContent || '').trim();
+    if (EMOJI.test(t.slice(0, 3)) || EMOJI.test(t.slice(-3))) add('оформление', sel(el) + ' «' + t.slice(0, 30) + '»: эмодзи вместо иконки — только замечание');
+  }
+
+  // 14. тексты интерфейса — только замечания
+  const GENERIC = /^(ок|ok|да|нет|отправить|submit|click here|нажмите здесь|здесь|тут|далее|кнопка)$/i;
+  const moreLinks = [];
+  for (const el of root.querySelectorAll('button, a, input[type=submit], [role="button"]')) {
+    if (!shown(el)) continue;
+    const t = (el.innerText || el.value || '').trim().replace(/\s+/g, ' ');
+    if (GENERIC.test(t)) add('тексты', sel(el) + ': «' + t + '» — кнопка или ссылка должна называть действие («Отправить заявку», «Скачать прайс»)');
+    if (/^(подробнее|читать далее|узнать больше|learn more|read more)$/i.test(t)) moreLinks.push(sel(el));
+  }
+  if (moreLinks.length >= 3) add('тексты', moreLinks.length + ' одинаковых ссылок «Подробнее» — для скринридера и поиска неразличимы; лучше называть, о чём именно');
 
   return out;
 })
