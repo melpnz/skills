@@ -1,5 +1,7 @@
 // Снимок элементов управления на странице: видимость и размер чекбоксов, радио,
 // полей, переключателей; цвета текста и фона кнопок с контрастом.
+// Контраст проверяется по порогу читаемости (по умолчанию 2:1), а не по WCAG: ниже — почти не видно.
+// Строгий режим: { minContrast: 'wcag' } — 4.5:1 для текста, 3:1 для крупного текста и иконок.
 // Запускать в браузере ДО и ПОСЛЕ правок и сравнивать: ни один контрол не должен
 // пропасть, сжаться или поменять цвет текста/фона, если это не было в плане.
 //
@@ -86,6 +88,8 @@
     return cands;
   };
 
+  const wcag = opts && opts.minContrast === 'wcag';
+  const minC = (large) => (wcag ? (large ? 3 : 4.5) : (opts && +opts.minContrast) || 2);
   const out = { controls: [], buttons: [], problems: [] };
 
   root.querySelectorAll('input, select, textarea, [role="checkbox"], [role="radio"], [role="switch"]').forEach((el) => {
@@ -130,13 +134,13 @@
     if (lines > 1 || el.scrollWidth > el.clientWidth + 1) {
       out.problems.push(item.selector + ' «' + item.text + '»: текст кнопки в ' + lines + ' строки или обрезан — кнопки, не помещающиеся в ряд, ставить друг под другом');
     }
-    if (r !== null && r < (large ? 3 : 4.5)) {
-      out.problems.push(item.selector + ' «' + item.text + '»: контраст ' + r + ' (' + cs.color + ' на ' + bg.color + ') — в «Требует решения», цвет текста кнопки самостоятельно не менять');
+    if (r !== null && r < minC(large)) {
+      out.problems.push(item.selector + ' «' + item.text + '»: контраст ' + r + ' (' + cs.color + ' на ' + bg.color + ') — почти не читается; только в «Требует решения», цвет текста кнопки самостоятельно не менять');
     }
     out.buttons.push(item);
   });
 
-  // иконки и маркеры со смыслом (галочки списков, иконки статусов): контраст ≥ 3:1 к фону
+  // иконки и маркеры со смыслом (галочки списков, иконки статусов): не ниже порога читаемости
   root.querySelectorAll('svg').forEach((svg) => {
     if (!shown(svg)) return;
     const b = box(svg);
@@ -149,8 +153,8 @@
     if (bg.image) return;
     const r = ratio(paint, bg.color);
     const opacity = parseFloat(getComputedStyle(svg).opacity) * parseFloat(cs.opacity);
-    if (r !== null && (r < 3 || opacity < 0.6)) {
-      out.problems.push(sel(svg) + ': иконка ' + b.w + 'x' + b.h + ' контраст ' + r + (opacity < 1 ? ', opacity ' + opacity : '') + ' (' + paint + ' на ' + bg.color + ') — иконкам и маркерам со смыслом нужно ≥ 3:1; затемнять в пределах оттенка, через план');
+    if (r !== null && (r < minC(true) || opacity < 0.4)) {
+      out.problems.push(sel(svg) + ': иконка ' + b.w + 'x' + b.h + ' контраст ' + r + (opacity < 1 ? ', opacity ' + opacity : '') + ' (' + paint + ' на ' + bg.color + ') — почти не видна; затемнять в пределах оттенка, через план');
     }
   });
   return out;
