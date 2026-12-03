@@ -13,7 +13,13 @@
 // 11. текст, вылезающий из своего блока;
 // 12. поля ввода на мобильном со шрифтом меньше 16px (iOS Safari увеличивает страницу);
 // 13. только замечания: карточка в карточке, полоска сбоку, градиентный текст, эмодзи вместо иконок;
-// 14. только замечания по текстам: «ОК», «Здесь», много одинаковых «Подробнее».
+// 14. только замечания по текстам: «ОК», «Здесь», много одинаковых «Подробнее»;
+// 15. transition: all и анимация свойств раскладки;
+// 16. изображения: размытые, растянутые, без размеров;
+// 17. прокрутка: горизонтальный скролл, лишние полосы, модалки без overscroll-behavior;
+// 18. мобильное: запрет зума, touch-action, подсветка нажатия;
+// 19. тёмная тема без color-scheme, светлые select, нет theme-color;
+// 20. «...» вместо «…», цены в разном формате.
 // Каждая находка — кандидат в аудит, а не приказ к правке: решать по SKILL.md и principles.md.
 //
 // Использование (Playwright):
@@ -307,6 +313,72 @@
     if (/^(подробнее|читать далее|узнать больше|learn more|read more)$/i.test(t)) moreLinks.push(sel(el));
   }
   if (moreLinks.length >= 3) add('тексты', moreLinks.length + ' одинаковых ссылок «Подробнее» — для скринридера и поиска неразличимы; лучше называть, о чём именно');
+
+  // 15. что анимируется: transition: all и свойства раскладки
+  const LAYOUT = /^(width|height|top|left|right|bottom|margin.*|padding.*|max-.*|min-.*|inset.*|font-size|line-height|gap)$/;
+  const tAll = new Set(), tLayout = new Set();
+  for (const el of all) {
+    const cs = getComputedStyle(el);
+    if (!cs.transitionDuration.split(',').some((d) => parseFloat(d) > 0)) continue;
+    const props = cs.transitionProperty.split(',').map((p) => p.trim());
+    const k = el.tagName.toLowerCase() + (el.classList[0] ? '.' + el.classList[0] : '');
+    if (props.includes('all')) tAll.add(k);
+    if (props.some((p) => LAYOUT.test(p))) tLayout.add(k + ' (' + props.filter((p) => LAYOUT.test(p)).join(', ') + ')');
+  }
+  if (tAll.size) add('анимация', 'transition: all у ' + [...tAll].slice(0, 5).join(', ') + (tAll.size > 5 ? ' и ещё ' + (tAll.size - 5) : '') + ' — анимировать только нужные свойства, перечислив их');
+  if (tLayout.size) add('анимация', 'анимируются свойства раскладки: ' + [...tLayout].slice(0, 5).join('; ') + ' — дёргает вёрстку; по возможности transform и opacity');
+
+  // 16. изображения: размытые, растянутые, без размеров (прыжок вёрстки)
+  const dpr = window.devicePixelRatio || 1;
+  for (const img of root.querySelectorAll('img')) {
+    if (!shown(img) || !img.complete || !img.naturalWidth) continue;
+    const r = img.getBoundingClientRect();
+    const cs = getComputedStyle(img);
+    if (/\.svg(\?|$)/i.test(img.currentSrc || img.src)) continue;
+    if (img.naturalWidth < r.width * Math.min(dpr, 2) * 0.75 && r.width > 48) add('изображения', sel(img) + ': картинка ' + img.naturalWidth + 'px показана на ' + Math.round(r.width) + 'px (плотность экрана ' + dpr + ') — будет размытой; нужен файл крупнее или srcset');
+    const natural = img.naturalWidth / img.naturalHeight, shownR = r.width / r.height;
+    if (cs.objectFit === 'fill' && Math.abs(natural - shownR) / natural > 0.05) add('изображения', sel(img) + ': пропорции искажены (' + natural.toFixed(2) + ' → ' + shownR.toFixed(2) + ') — object-fit: cover или contain');
+    if (!img.getAttribute('width') && !img.getAttribute('height') && cs.aspectRatio === 'auto') add('изображения', sel(img) + ': нет width/height и aspect-ratio — при загрузке вёрстка прыгнет');
+  }
+
+  // 17. прокрутка: горизонтальный скролл, бесполезные полосы, модалки прокручивают страницу
+  if (document.documentElement.scrollWidth > window.innerWidth + 1) add('прокрутка', 'страница шире окна (' + document.documentElement.scrollWidth + ' > ' + window.innerWidth + 'px) — горизонтальный скролл');
+  for (const el of all) {
+    const cs = getComputedStyle(el);
+    if ((cs.overflowY === 'scroll' && el.scrollHeight <= el.clientHeight) || (cs.overflowX === 'scroll' && el.scrollWidth <= el.clientWidth)) add('прокрутка', sel(el) + ': полоса прокрутки при содержимом, которое помещается (overflow: scroll) — auto');
+    if ((el.getAttribute('role') === 'dialog' || el.getAttribute('aria-modal') === 'true' || el.tagName === 'DIALOG') && /auto|scroll/.test(cs.overflowY) && cs.overscrollBehaviorY === 'auto') add('прокрутка', sel(el) + ': в модальном окне прокрутка «проваливается» на страницу — overscroll-behavior: contain');
+  }
+
+  // 18. мобильные мелочи и зум
+  const vp = (document.querySelector('meta[name="viewport"]') || {}).content || '';
+  if (/user-scalable\s*=\s*(no|0)/i.test(vp) || (/maximum-scale\s*=\s*([\d.]+)/i.test(vp) && parseFloat(vp.match(/maximum-scale\s*=\s*([\d.]+)/i)[1]) < 2)) add('мобильное', 'viewport запрещает увеличение (' + vp + ') — убрать user-scalable=no и maximum-scale');
+  if (window.innerWidth <= 768) {
+    const btn = root.querySelector('a[href], button');
+    if (btn && !/manipulation|none/.test(getComputedStyle(btn).touchAction)) add('мобильное', 'нет touch-action: manipulation у ссылок и кнопок — двойной тап может увеличивать страницу и задерживать нажатие');
+    if (btn && /rgba\(0, 0, 0, 0\.1[0-9]*\)/.test(getComputedStyle(btn).webkitTapHighlightColor || '')) add('мобильное', 'подсветка нажатия — серая браузерная по умолчанию; задать осознанно (из палитры или прозрачную, если есть своё :active)');
+  }
+
+  // 19. тёмная тема и цвет панели браузера
+  const pageBg = (() => { for (const n of [document.body, document.documentElement]) { const c = parse(getComputedStyle(n).backgroundColor); if (c && c.a > 0) return c; } return { r: 255, g: 255, b: 255 }; })();
+  const dark = (0.2126 * pageBg.r + 0.7152 * pageBg.g + 0.0722 * pageBg.b) / 255 < 0.35;
+  const scheme = getComputedStyle(document.documentElement).colorScheme + ' ' + ((document.querySelector('meta[name="color-scheme"]') || {}).content || '');
+  if (dark && !/dark/.test(scheme)) add('тема', 'тёмный фон без color-scheme: dark — полосы прокрутки, поля и выпадающие списки останутся светлыми');
+  if (dark) for (const s of root.querySelectorAll('select')) { const c = parse(getComputedStyle(s).backgroundColor); if (c && c.r + c.g + c.b > 600) { add('тема', sel(s) + ': светлый выпадающий список на тёмной странице — задать background-color и color (только цвета, сам контрол не менять)'); break; } }
+  const tc = document.querySelector('meta[name="theme-color"]');
+  if (!tc) add('тема', 'нет <meta name="theme-color"> — панель мобильного браузера не в цвет страницы (замечание)');
+
+  // 20. многоточие и формат цен
+  let dots = 0; const dotEx = [];
+  const prices = { withKop: 0, without: 0 };
+  const tw = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (n.parentElement && !n.parentElement.closest('script, style, code, pre') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT) });
+  for (let n = tw.nextNode(); n; n = tw.nextNode()) {
+    const t = n.textContent;
+    if (/[^.]\.\.\.(?!\.)/.test(t)) { dots++; if (dotEx.length < 3) dotEx.push(t.trim().slice(0, 30)); }
+    for (const m of t.matchAll(/\d[\d\s ]*([.,]\d{1,2})?\s?(₽|руб|\$|€)/g)) { if (m[1]) prices.withKop++; else prices.without++; }
+  }
+  for (const el of root.querySelectorAll('input[placeholder], textarea[placeholder]')) if (/\.\.\.$/.test(el.placeholder)) { dots++; if (dotEx.length < 3) dotEx.push(el.placeholder); }
+  if (dots) add('типографика', dots + ' мест с тремя точками «...» вместо многоточия «…»: ' + dotEx.join('; '));
+  if (prices.withKop && prices.without) add('типографика', 'цены в разном формате: ' + prices.withKop + ' с копейками, ' + prices.without + ' без — в одном контексте один формат');
 
   return out;
 })
